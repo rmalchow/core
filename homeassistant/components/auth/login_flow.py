@@ -305,45 +305,69 @@ class LoginFlowBaseView(HomeAssistantView):
                 await process_wrong_login(request)
             return self.json(_prepare_result_json(result))
 
-        hass = request.app[KEY_HASS]
-
-        context = result["context"]
-        if not await indieauth.verify_redirect_uri(
-            hass,
-            client_id,
-            context["redirect_uri"],
-            allow_loopback_port_change=bool(context.get("code_challenge"))
-            and context.get("code_challenge_method") == "S256",
-            request_scheme=request.scheme,
-            request_netloc=request.host,
-        ):
-            return self.json_message("Invalid redirect URI", HTTPStatus.FORBIDDEN)
-
-        result.pop("data")
-        result.pop("context")
-
-        result_obj = result.pop("result")
-
-        # Result can be None if credential was never linked to a user before.
-        user = await hass.auth.async_get_user_by_credentials(result_obj)
-
-        if user is not None and (
-            user_access_error := async_user_not_allowed_do_auth(hass, user)
-        ):
-            return self.json_message(
-                f"Login blocked: {user_access_error}", HTTPStatus.FORBIDDEN
+        try:
+            result = await async_finish_login(
+                request.app[KEY_HASS], request, client_id, result, self._store_result
             )
-
-        process_success_login(request)
-        # We overwrite the Credentials object with the string code to retrieve it.
-        result["result"] = self._store_result(
-            client_id,
-            result_obj,
-            code_challenge=context.get("code_challenge"),
-            code_challenge_method=context.get("code_challenge_method"),
-        )  # type: ignore[typeddict-item]
+        except LoginBlocked as err:
+            return self.json_message(err.message, err.status)
 
         return self.json(result)
+
+
+class LoginBlocked(Exception):
+    """The finished login may not receive an authorization code."""
+
+    def __init__(self, message: str, status: HTTPStatus) -> None:
+        """Initialize the exception."""
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+async def async_finish_login(
+    hass: HomeAssistant,
+    request: web.Request,
+    client_id: str,
+    result: AuthFlowResult,
+    store_result: StoreResultType,
+) -> AuthFlowResult:
+    """Check a finished login and return its result with the authorization code."""
+    context = result["context"]
+    if not await indieauth.verify_redirect_uri(
+        hass,
+        client_id,
+        context["redirect_uri"],
+        allow_loopback_port_change=bool(context.get("code_challenge"))
+        and context.get("code_challenge_method") == "S256",
+        request_scheme=request.scheme,
+        request_netloc=request.host,
+    ):
+        raise LoginBlocked("Invalid redirect URI", HTTPStatus.FORBIDDEN)
+
+    result.pop("data")
+    result.pop("context")
+
+    result_obj = result.pop("result")
+
+    # Result can be None if credential was never linked to a user before.
+    user = await hass.auth.async_get_user_by_credentials(result_obj)
+
+    if user is not None and (
+        user_access_error := async_user_not_allowed_do_auth(hass, user)
+    ):
+        raise LoginBlocked(f"Login blocked: {user_access_error}", HTTPStatus.FORBIDDEN)
+
+    process_success_login(request)
+    # We overwrite the Credentials object with the string code to retrieve it.
+    result["result"] = store_result(
+        client_id,
+        result_obj,
+        code_challenge=context.get("code_challenge"),
+        code_challenge_method=context.get("code_challenge_method"),
+    )  # type: ignore[typeddict-item]
+
+    return result
 
 
 class LoginFlowIndexView(LoginFlowBaseView):

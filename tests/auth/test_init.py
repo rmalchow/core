@@ -33,6 +33,7 @@ from homeassistant.auth import (
 )
 from homeassistant.auth.const import GROUP_ID_ADMIN, MFA_SESSION_EXPIRATION
 from homeassistant.auth.models import Credentials
+from homeassistant.auth.providers.insecure_example import ExampleAuthProvider
 from homeassistant.core import CoreState, HassJob, HassJobType, HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
@@ -84,6 +85,21 @@ async def test_auth_manager_from_config_validates_config(mock_hass) -> None:
         {"name": "Test Name", "type": "insecure_example", "id": None},
         {"name": "Test Name 2", "type": "insecure_example", "id": "another"},
     ]
+
+
+async def test_add_auth_provider(hass: HomeAssistant) -> None:
+    """Test adding an auth provider after the manager was created."""
+    manager = await auth.auth_manager_from_config(
+        hass, [{"type": "insecure_example", "users": []}], []
+    )
+    config = {"type": "insecure_example", "id": "added", "name": "Added", "users": []}
+
+    provider = manager.async_add_auth_provider(ExampleAuthProvider, config)
+
+    assert manager.get_auth_provider("insecure_example", "added") is provider
+    assert manager.auth_providers[-1] is provider
+    with pytest.raises(ValueError, match="already exists"):
+        manager.async_add_auth_provider(ExampleAuthProvider, config)
 
 
 async def test_auth_manager_from_config_auth_modules(mock_hass) -> None:

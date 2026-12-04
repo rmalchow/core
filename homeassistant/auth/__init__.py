@@ -212,6 +212,18 @@ class AuthManager:
         """Return a list of available auth providers."""
         return list(self._providers.values())
 
+    @callback
+    def async_add_auth_provider(
+        self, provider_cls: type[AuthProvider], config: dict[str, Any]
+    ) -> AuthProvider:
+        """Add an auth provider that is configured outside of auth_providers."""
+        provider = provider_cls(self.hass, self._store, config)
+        key = (provider.type, provider.id)
+        if key in self._providers:
+            raise ValueError(f"Auth provider {key} already exists")
+        self._providers[key] = provider
+        return provider
+
     @property
     def auth_mfa_modules(self) -> list[MultiFactorAuthModule]:
         """Return a list of available auth modules."""

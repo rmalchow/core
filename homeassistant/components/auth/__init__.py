@@ -162,7 +162,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from . import indieauth, login_flow, mfa_setup_flow
+from . import indieauth, login_flow, mfa_setup_flow, oidc
 
 DOMAIN = "auth"
 
@@ -197,7 +197,14 @@ class StoreResultType(Protocol):
 
 type RetrieveResultType = Callable[[str, str], AuthCodeEntry | None]
 DATA_STORE: HassKey[StoreResultType] = HassKey(DOMAIN)
-CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+CONFIG_SCHEMA = probatio.Schema(
+    {
+        probatio.Optional(DOMAIN): probatio.Any(
+            None, {probatio.Optional("oidc"): oidc.OIDC_SCHEMA}
+        )
+    },
+    extra=probatio.ALLOW_EXTRA,
+)
 
 AUTH_CODE_EXPIRATION = timedelta(minutes=10)
 
@@ -230,6 +237,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     login_flow.async_setup(hass, store_result)
     mfa_setup_flow.async_setup(hass)
+    await oidc.async_setup(
+        hass, (config.get(DOMAIN) or {}).get("oidc", {}), store_result
+    )
 
     return True
 
